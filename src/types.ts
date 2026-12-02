@@ -1,53 +1,55 @@
-export type SessionStatus = 'Draf' | 'Siap Tayang';
+export type AgendaStatus = 'SIAP TEMPUR' | 'DRAF';
 
-export type ActiveTab = 'agenda' | 'message-house' | 'bridging' | 'mode-saku';
+export type MainTab = 'poin-kunci' | 'anti-jebakan' | 'mode-saku';
 
-export type PocketTheme = 'light' | 'high-contrast-dark';
+export type PocketSubMode = 'contekan' | 'latihan';
 
-export type PocketFontSize = 'normal' | 'large';
+export type PocketTheme = 'obsidian' | 'daylight';
 
-export interface BridgingQA {
+export type PocketFontScale = 'normal' | 'extra-large';
+
+export type TrapCategory =
+  | 'Spekulasi'
+  | 'Menyalahkan'
+  | 'Angka Belum Pasti'
+  | 'Luar Topik';
+
+export interface TrapPattern {
   id: string;
-  trapQuestion: string;
-  bridgePhrase: string;
-  safeAnswer: string;
+  category: TrapCategory;
+  title: string;
+  sampleTrap: string;
+  pivotFormula: string;
 }
 
-export interface InterviewLog {
+export interface DrillQuestion {
   id: string;
-  timestamp: string;
-  mediaOutlets: string;
-  quotedPoints: string;
+  trapCategory: TrapCategory;
+  question: string;
+  recommendedPivot: string;
 }
 
-export interface DoorstopSession {
+export interface BriefAgenda {
   id: string;
+  code: string;
   title: string;
   context: string;
-  status: SessionStatus;
+  status: AgendaStatus;
   updatedAt: string;
-  umbrellaMessage: string;
-  pillars: [string, string, string];
-  redLines: string[];
-  qaCards: BridgingQA[];
-  interviewLogs: InterviewLog[];
+  keyFacts: [string, string, string];
+  redLine: string;
+  trapPatterns: TrapPattern[];
+  drillQuestions: DrillQuestion[];
 }
 
-export interface BriefKilatPreferences {
+export interface BriefPreferences {
   pocketTheme: PocketTheme;
-  pocketFontSize: PocketFontSize;
+  pocketFontScale: PocketFontScale;
+  drillSoundEnabled: boolean;
 }
 
 export interface BriefKilatStore {
-  sessions: DoorstopSession[];
-  activeSessionId: string;
-  preferences: BriefKilatPreferences;
+  agendas: BriefAgenda[];
+  activeAgendaId: string;
+  preferences: BriefPreferences;
 }
-
-export const BRIDGE_PRESETS: string[] = [
-  'Yang paling penting untuk dipahami publik adalah...',
-  'Fokus utama kami saat ini adalah...',
-  'Data resmi menunjukkan bahwa...',
-  'Komitmen kami sejak awal adalah memastikan bahwa...',
-  'Izinkan saya meluruskan konteksnya terlebih dahulu bahwa...',
-];

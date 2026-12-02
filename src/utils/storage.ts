@@ -1,90 +1,137 @@
-import { SEED_DATA } from '../data/seedData';
-import { BriefKilatStore, DoorstopSession } from '../types';
+import { DEFAULT_TRAP_PATTERNS, LINEAR_SEED_DATA } from '../data/seedData';
+import { BriefAgenda, BriefKilatStore } from '../types';
 
-const STORAGE_KEY = 'briefkilat_store_v1';
+const STORAGE_KEY = 'briefkilat_linear_v4';
 
-function isValidSession(item: unknown): item is DoorstopSession {
+function isValidAgenda(item: unknown): item is BriefAgenda {
   if (!item || typeof item !== 'object') return false;
   const candidate = item as Record<string, unknown>;
   return (
     typeof candidate.id === 'string' &&
+    typeof candidate.code === 'string' &&
     typeof candidate.title === 'string' &&
-    (candidate.status === 'Draf' || candidate.status === 'Siap Tayang') &&
-    typeof candidate.umbrellaMessage === 'string' &&
-    Array.isArray(candidate.pillars) &&
-    candidate.pillars.length === 3 &&
-    Array.isArray(candidate.redLines) &&
-    Array.isArray(candidate.qaCards)
+    (candidate.status === 'SIAP TEMPUR' || candidate.status === 'DRAF') &&
+    Array.isArray(candidate.keyFacts) &&
+    candidate.keyFacts.length === 3 &&
+    typeof candidate.redLine === 'string'
   );
 }
 
-export function loadStore(): BriefKilatStore {
+export function loadBriefStore(): BriefKilatStore {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      saveStore(SEED_DATA);
-      return SEED_DATA;
+      saveBriefStore(LINEAR_SEED_DATA);
+      return LINEAR_SEED_DATA;
     }
 
     const parsed = JSON.parse(raw) as Partial<BriefKilatStore>;
-    if (!parsed || !Array.isArray(parsed.sessions) || parsed.sessions.length === 0) {
-      saveStore(SEED_DATA);
-      return SEED_DATA;
+    if (!parsed || !Array.isArray(parsed.agendas) || parsed.agendas.length === 0) {
+      saveBriefStore(LINEAR_SEED_DATA);
+      return LINEAR_SEED_DATA;
     }
 
-    const validSessions: DoorstopSession[] = parsed.sessions
-      .filter(isValidSession)
-      .map((s) => ({
-        ...s,
-        context: typeof s.context === 'string' ? s.context : '',
-        interviewLogs: Array.isArray(s.interviewLogs) ? s.interviewLogs : [],
+    const validAgendas: BriefAgenda[] = parsed.agendas
+      .filter(isValidAgenda)
+      .map((a) => ({
+        ...a,
+        context: typeof a.context === 'string' ? a.context : '',
+        trapPatterns:
+          Array.isArray(a.trapPatterns) && a.trapPatterns.length > 0
+            ? a.trapPatterns
+            : DEFAULT_TRAP_PATTERNS.map((t) => ({ ...t })),
+        drillQuestions: Array.isArray(a.drillQuestions) ? a.drillQuestions : [],
       }));
 
-    if (validSessions.length === 0) {
-      saveStore(SEED_DATA);
-      return SEED_DATA;
+    if (validAgendas.length === 0) {
+      saveBriefStore(LINEAR_SEED_DATA);
+      return LINEAR_SEED_DATA;
     }
 
-    const activeExists = validSessions.some((s) => s.id === parsed.activeSessionId);
-    const store: BriefKilatStore = {
-      sessions: validSessions,
-      activeSessionId: activeExists ? (parsed.activeSessionId as string) : validSessions[0].id,
+    const activeExists = validAgendas.some((a) => a.id === parsed.activeAgendaId);
+    return {
+      agendas: validAgendas,
+      activeAgendaId: activeExists ? (parsed.activeAgendaId as string) : validAgendas[0].id,
       preferences: {
-        pocketTheme:
-          parsed.preferences?.pocketTheme === 'high-contrast-dark' ? 'high-contrast-dark' : 'light',
-        pocketFontSize: parsed.preferences?.pocketFontSize === 'large' ? 'large' : 'normal',
+        pocketTheme: parsed.preferences?.pocketTheme === 'daylight' ? 'daylight' : 'obsidian',
+        pocketFontScale:
+          parsed.preferences?.pocketFontScale === 'extra-large' ? 'extra-large' : 'normal',
+        drillSoundEnabled: parsed.preferences?.drillSoundEnabled ?? true,
       },
     };
-
-    return store;
   } catch {
-    saveStore(SEED_DATA);
-    return SEED_DATA;
+    saveBriefStore(LINEAR_SEED_DATA);
+    return LINEAR_SEED_DATA;
   }
 }
 
-export function saveStore(store: BriefKilatStore): void {
+export function saveBriefStore(store: BriefKilatStore): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
   } catch {
-    // Abaikan error kuota penyimpanan penuh tanpa menghentikan UI
+    // Ignore storage quota errors gracefully
   }
+}
+
+export function resetBriefStoreToSeed(): BriefKilatStore {
+  const fresh = structuredClone(LINEAR_SEED_DATA);
+  saveBriefStore(fresh);
+  return fresh;
 }
 
 export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function formatShortDateTime(isoString: string): string {
+export function getNextBriefCode(agendas: BriefAgenda[]): string {
+  let maxNum = 0;
+  agendas.forEach((a) => {
+    const match = a.code.match(/BRF-(\d+)/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+    }
+  });
+  return `BRF-${String(maxNum + 1).padStart(2, '0')}`;
+}
+
+export function formatWhatsAppExecutiveBrief(agenda: BriefAgenda): string {
+  const lines: string[] = [];
+  lines.push(`*BRIEFKILAT [${agenda.code}] — ${agenda.title}*`);
+  lines.push(`Status: ${agenda.status}`);
+  lines.push('');
+  lines.push('*3 FAKTA KUNCI:*');
+  agenda.keyFacts.forEach((fact, idx) => {
+    lines.push(`0${idx + 1}. ${fact.trim() || '- Belum diisi -'}`);
+  });
+  lines.push('');
+  lines.push('*JANGAN SEBUT (RED LINE):*');
+  lines.push(`⚠️ ${agenda.redLine.trim() || '- Tidak ada catatan -'}`);
+  return lines.join('\n');
+}
+
+export function playSoftCompletionChime(): void {
   try {
-    const date = new Date(isoString);
-    return new Intl.DateTimeFormat('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(date);
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, now); // D5
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.14); // A5
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
   } catch {
-    return isoString;
+    // Ignore audio context restrictions if blocked by browser policy
   }
 }

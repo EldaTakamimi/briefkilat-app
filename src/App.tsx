@@ -1,527 +1,625 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRightLeft,
-  CalendarCheck2,
   Check,
-  Columns3,
-  Smartphone,
+  ChevronDown,
+  Command,
+  Copy,
+  Eye,
+  ListChecks,
+  ShieldAlert,
 } from 'lucide-react';
-import { AgendaSheet } from './components/AgendaSheet';
-import { AgendaTab } from './components/AgendaTab';
-import { BridgingTab } from './components/BridgingTab';
-import { InterviewLogSheet } from './components/InterviewLogSheet';
-import { MessageHouseTab } from './components/MessageHouseTab';
+import { AnimatePresence, motion } from 'motion/react';
+import { AgendaDrawer } from './components/AgendaDrawer';
+import { AgendaSkeleton } from './components/AgendaSkeleton';
+import { AntiJebakanTab } from './components/AntiJebakanTab';
+import { CommandMenu } from './components/CommandMenu';
 import { ModeSakuTab } from './components/ModeSakuTab';
-import { QASheet } from './components/QASheet';
+import { PoinKunciTab } from './components/PoinKunciTab';
+import { TrapModal } from './components/TrapModal';
+import { DEFAULT_TRAP_PATTERNS } from './data/seedData';
 import {
-  ActiveTab,
+  AgendaStatus,
+  BriefAgenda,
   BriefKilatStore,
-  BridgingQA,
-  DoorstopSession,
-  PocketFontSize,
+  MainTab,
+  PocketFontScale,
+  PocketSubMode,
   PocketTheme,
-  SessionStatus,
+  TrapCategory,
+  TrapPattern,
 } from './types';
-import { generateId, loadStore, saveStore } from './utils/storage';
-import { formatSessionForWhatsApp } from './utils/whatsappFormat';
+import {
+  formatWhatsAppExecutiveBrief,
+  generateId,
+  getNextBriefCode,
+  loadBriefStore,
+  resetBriefStoreToSeed,
+  saveBriefStore,
+} from './utils/storage';
 
 export default function App() {
-  const [store, setStore] = useState<BriefKilatStore>(() => loadStore());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('agenda');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [store, setStore] = useState<BriefKilatStore>(() => loadBriefStore());
+  const [activeTab, setActiveTab] = useState<MainTab>('poin-kunci');
+  const [pocketSubMode, setPocketSubMode] = useState<PocketSubMode>('contekan');
+  const [isSwitchingAgenda, setIsSwitchingAgenda] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [waCopiedFeedback, setWaCopiedFeedback] = useState(false);
 
-  // Modal / Bottom Sheet States
-  const [isAgendaSheetOpen, setIsAgendaSheetOpen] = useState(false);
-  const [editingSession, setEditingSession] = useState<DoorstopSession | null>(null);
+  // Overlays
+  const [isAgendaDrawerOpen, setIsAgendaDrawerOpen] = useState(false);
+  const [agendaDrawerInitialMode, setAgendaDrawerInitialMode] = useState<
+    'list' | 'create'
+  >('list');
+  const [isCommandMenuOpen, setIsCommandMenuOpen] = useState(false);
+  const [isTrapModalOpen, setIsTrapModalOpen] = useState(false);
+  const [editingTrap, setEditingTrap] = useState<TrapPattern | null>(null);
 
-  const [isQASheetOpen, setIsQASheetOpen] = useState(false);
-  const [editingQA, setEditingQA] = useState<BridgingQA | null>(null);
-
-  const [isLogSheetOpen, setIsLogSheetOpen] = useState(false);
+  const switchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    saveStore(store);
+    saveBriefStore(store);
   }, [store]);
 
+  // Global Cmd+K / Ctrl+K shortcut
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandMenuOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && isCommandMenuOpen) {
+        setIsCommandMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isCommandMenuOpen]);
+
   const showToast = (message: string) => {
-    setToastMessage(message);
+    setToast(message);
     window.setTimeout(() => {
-      setToastMessage((current) => (current === message ? null : current));
-    }, 2400);
+      setToast((curr) => (curr === message ? null : curr));
+    }, 2200);
   };
 
-  const activeSession = useMemo(() => {
+  const activeAgenda = useMemo(() => {
     return (
-      store.sessions.find((s) => s.id === store.activeSessionId) ??
-      store.sessions[0]
+      store.agendas.find((a) => a.id === store.activeAgendaId) ??
+      store.agendas[0]
     );
-  }, [store.sessions, store.activeSessionId]);
+  }, [store.agendas, store.activeAgendaId]);
 
-  const isModeSakuDark =
+  const isDaylightPocket =
     activeTab === 'mode-saku' &&
-    store.preferences.pocketTheme === 'high-contrast-dark';
+    pocketSubMode === 'contekan' &&
+    store.preferences.pocketTheme === 'daylight';
 
-  const updateActiveSession = (
-    updater: (session: DoorstopSession) => DoorstopSession,
+  const triggerAgendaSwitchSkeleton = (nextId: string) => {
+    if (nextId === store.activeAgendaId) return;
+    setIsSwitchingAgenda(true);
+    setStore((prev) => ({ ...prev, activeAgendaId: nextId }));
+    if (switchTimerRef.current) {
+      window.clearTimeout(switchTimerRef.current);
+    }
+    switchTimerRef.current = window.setTimeout(() => {
+      setIsSwitchingAgenda(false);
+    }, 220);
+  };
+
+  const updateActiveAgenda = (
+    updater: (agenda: BriefAgenda) => BriefAgenda,
   ) => {
-    if (!activeSession) return;
+    if (!activeAgenda) return;
     setStore((prev) => ({
       ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === activeSession.id ? updater(s) : s,
+      agendas: prev.agendas.map((a) =>
+        a.id === activeAgenda.id ? updater(a) : a,
       ),
     }));
   };
 
-  const handleSelectSession = (sessionId: string) => {
+  const handleToggleStatus = (id: string) => {
     setStore((prev) => ({
       ...prev,
-      activeSessionId: sessionId,
+      agendas: prev.agendas.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              status: a.status === 'SIAP TEMPUR' ? 'DRAF' : 'SIAP TEMPUR',
+              updatedAt: new Date().toISOString(),
+            }
+          : a,
+      ),
     }));
-    const selected = store.sessions.find((s) => s.id === sessionId);
-    if (selected) {
-      showToast(`Sesi aktif: ${selected.title}`);
-    }
   };
 
-  const handleSaveAgenda = (payload: {
+  const handleCreateAgenda = (payload: {
     title: string;
     context: string;
-    status: SessionStatus;
+    status: AgendaStatus;
   }) => {
-    const now = new Date().toISOString();
-
-    if (editingSession) {
-      setStore((prev) => ({
-        ...prev,
-        sessions: prev.sessions.map((s) =>
-          s.id === editingSession.id
-            ? {
-                ...s,
-                title: payload.title,
-                context: payload.context,
-                status: payload.status,
-                updatedAt: now,
-              }
-            : s,
-        ),
-      }));
-      showToast('Agenda diperbarui');
-    } else {
-      const newSession: DoorstopSession = {
-        id: generateId('session'),
-        title: payload.title,
-        context: payload.context,
-        status: payload.status,
-        updatedAt: now,
-        umbrellaMessage: '',
-        pillars: ['', '', ''],
-        redLines: [],
-        qaCards: [],
-        interviewLogs: [],
-      };
-      setStore((prev) => ({
-        ...prev,
-        sessions: [newSession, ...prev.sessions],
-        activeSessionId: newSession.id,
-      }));
-      showToast('Agenda baru dibuat & diaktifkan');
-    }
-
-    setIsAgendaSheetOpen(false);
-    setEditingSession(null);
+    const newCode = getNextBriefCode(store.agendas);
+    const newAgenda: BriefAgenda = {
+      id: generateId('agenda'),
+      code: newCode,
+      title: payload.title,
+      context: payload.context,
+      status: payload.status,
+      updatedAt: new Date().toISOString(),
+      keyFacts: ['', '', ''],
+      redLine: '',
+      trapPatterns: DEFAULT_TRAP_PATTERNS.map((t) => ({ ...t })),
+      drillQuestions: [],
+    };
+    setIsSwitchingAgenda(true);
+    setStore((prev) => ({
+      ...prev,
+      agendas: [newAgenda, ...prev.agendas],
+      activeAgendaId: newAgenda.id,
+    }));
+    window.setTimeout(() => setIsSwitchingAgenda(false), 220);
+    showToast(`${newCode} dibuat & diaktifkan`);
   };
 
-  const handleDeleteSession = (sessionId: string) => {
+  const handleEditAgenda = (
+    id: string,
+    payload: { title: string; context: string; status: AgendaStatus },
+  ) => {
+    setStore((prev) => ({
+      ...prev,
+      agendas: prev.agendas.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              title: payload.title,
+              context: payload.context,
+              status: payload.status,
+              updatedAt: new Date().toISOString(),
+            }
+          : a,
+      ),
+    }));
+    showToast('Agenda diperbarui');
+  };
+
+  const handleDeleteAgenda = (id: string) => {
     setStore((prev) => {
-      if (prev.sessions.length <= 1) return prev;
-      const remaining = prev.sessions.filter((s) => s.id !== sessionId);
-      const nextActiveId =
-        prev.activeSessionId === sessionId ? remaining[0].id : prev.activeSessionId;
+      if (prev.agendas.length <= 1) return prev;
+      const remaining = prev.agendas.filter((a) => a.id !== id);
+      const nextActive =
+        prev.activeAgendaId === id ? remaining[0].id : prev.activeAgendaId;
       return {
         ...prev,
-        sessions: remaining,
-        activeSessionId: nextActiveId,
+        agendas: remaining,
+        activeAgendaId: nextActive,
       };
     });
     showToast('Agenda dihapus');
   };
 
-  const handleToggleStatus = (sessionId: string) => {
-    setStore((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              status: s.status === 'Siap Tayang' ? 'Draf' : 'Siap Tayang',
-              updatedAt: new Date().toISOString(),
-            }
-          : s,
-      ),
-    }));
+  const handleResetSeedData = () => {
+    setIsSwitchingAgenda(true);
+    const fresh = resetBriefStoreToSeed();
+    setStore(fresh);
+    window.setTimeout(() => setIsSwitchingAgenda(false), 220);
+    showToast('Data contoh BRF-01 s.d. BRF-03 dipulihkan');
   };
 
-  const handleSaveQA = (payload: {
-    trapQuestion: string;
-    bridgePhrase: string;
-    safeAnswer: string;
+  const handleSaveTrap = (payload: {
+    category: TrapCategory;
+    title: string;
+    sampleTrap: string;
+    pivotFormula: string;
   }) => {
-    if (editingQA) {
-      updateActiveSession((prev) => ({
+    if (editingTrap) {
+      updateActiveAgenda((prev) => ({
         ...prev,
         updatedAt: new Date().toISOString(),
-        qaCards: prev.qaCards.map((qa) =>
-          qa.id === editingQA.id ? { ...qa, ...payload } : qa,
+        trapPatterns: prev.trapPatterns.map((t) =>
+          t.id === editingTrap.id ? { ...t, ...payload } : t,
         ),
       }));
-      showToast('Kartu Q&A diperbarui');
+      showToast('Jurus diperbarui');
     } else {
-      const newQA: BridgingQA = {
-        id: generateId('qa'),
+      const newTrap: TrapPattern = {
+        id: generateId('trap'),
         ...payload,
       };
-      updateActiveSession((prev) => ({
+      updateActiveAgenda((prev) => ({
         ...prev,
         updatedAt: new Date().toISOString(),
-        qaCards: [...prev.qaCards, newQA],
+        trapPatterns: [...prev.trapPatterns, newTrap],
       }));
-      showToast('Kartu Q&A ditambahkan');
+      showToast('Jurus baru ditambahkan');
     }
-
-    setIsQASheetOpen(false);
-    setEditingQA(null);
+    setIsTrapModalOpen(false);
+    setEditingTrap(null);
   };
 
-  const handleUpdateQAInline = (qaId: string, patch: Partial<BridgingQA>) => {
-    updateActiveSession((prev) => ({
+  const handleDeleteTrap = (trapId: string) => {
+    if (!activeAgenda || activeAgenda.trapPatterns.length <= 1) return;
+    updateActiveAgenda((prev) => ({
       ...prev,
       updatedAt: new Date().toISOString(),
-      qaCards: prev.qaCards.map((qa) =>
-        qa.id === qaId ? { ...qa, ...patch } : qa,
-      ),
+      trapPatterns: prev.trapPatterns.filter((t) => t.id !== trapId),
     }));
+    setIsTrapModalOpen(false);
+    setEditingTrap(null);
+    showToast('Jurus dihapus');
   };
 
-  const handleDeleteQA = (qaId: string) => {
-    updateActiveSession((prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      qaCards: prev.qaCards.filter((qa) => qa.id !== qaId),
-    }));
-    showToast('Kartu Q&A dihapus');
-  };
-
-  const handleSaveInterviewLog = (payload: {
-    mediaOutlets: string;
-    quotedPoints: string;
-  }) => {
-    const newLog = {
-      id: generateId('log'),
-      timestamp: new Date().toISOString(),
-      mediaOutlets: payload.mediaOutlets,
-      quotedPoints: payload.quotedPoints,
-    };
-
-    updateActiveSession((prev) => ({
-      ...prev,
-      interviewLogs: [newLog, ...prev.interviewLogs],
-    }));
-
-    setIsLogSheetOpen(false);
-    showToast('Log wawancara tersimpan');
-  };
-
-  const handleDeleteLog = (sessionId: string, logId: string) => {
-    setStore((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              interviewLogs: s.interviewLogs.filter((l) => l.id !== logId),
-            }
-          : s,
-      ),
-    }));
-    showToast('Log wawancara dihapus');
-  };
-
-  const handleCopyWhatsApp = async (session: DoorstopSession) => {
-    const formatted = formatSessionForWhatsApp(session);
+  const copyToClipboard = async (text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(formatted);
-      showToast('Ringkasan siap kirim ke WhatsApp disalin');
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+      return true;
     } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = formatted;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
       try {
         document.execCommand('copy');
-        showToast('Ringkasan siap kirim ke WhatsApp disalin');
+        showToast(label);
+        return true;
       } catch {
-        showToast('Gagal menyalin teks ke clipboard');
+        showToast('Gagal menyalin ke clipboard');
+        return false;
+      } finally {
+        document.body.removeChild(ta);
       }
-      document.body.removeChild(textarea);
     }
   };
 
-  const handleChangePocketTheme = (pocketTheme: PocketTheme) => {
+  const handleCopyWhatsApp = async () => {
+    if (!activeAgenda) return;
+    const text = formatWhatsAppExecutiveBrief(activeAgenda);
+    const ok = await copyToClipboard(
+      text,
+      `Brief ${activeAgenda.code} siap tempel di WhatsApp`,
+    );
+    if (ok) {
+      setWaCopiedFeedback(true);
+      window.setTimeout(() => setWaCopiedFeedback(false), 1600);
+    }
+  };
+
+  const handleChangeTheme = (pocketTheme: PocketTheme) => {
     setStore((prev) => ({
       ...prev,
       preferences: { ...prev.preferences, pocketTheme },
     }));
   };
 
-  const handleChangePocketFontSize = (pocketFontSize: PocketFontSize) => {
+  const handleChangeFontScale = (pocketFontScale: PocketFontScale) => {
     setStore((prev) => ({
       ...prev,
-      preferences: { ...prev.preferences, pocketFontSize },
+      preferences: { ...prev.preferences, pocketFontScale },
     }));
   };
 
-  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
+  const handleToggleSound = () => {
+    setStore((prev) => ({
+      ...prev,
+      preferences: {
+        ...prev.preferences,
+        drillSoundEnabled: !prev.preferences.drillSoundEnabled,
+      },
+    }));
+  };
+
+  const dockTabs: { id: MainTab; label: string; icon: React.ReactNode }[] = [
     {
-      id: 'agenda',
-      label: 'Agenda',
-      icon: <CalendarCheck2 className="w-5 h-5" />,
+      id: 'poin-kunci',
+      label: '1. Poin Kunci',
+      icon: <ListChecks className="w-3.5 h-3.5" strokeWidth={1.5} />,
     },
     {
-      id: 'message-house',
-      label: 'Message House',
-      icon: <Columns3 className="w-5 h-5" />,
-    },
-    {
-      id: 'bridging',
-      label: 'Bridging',
-      icon: <ArrowRightLeft className="w-5 h-5" />,
+      id: 'anti-jebakan',
+      label: '2. Anti-Jebakan',
+      icon: <ShieldAlert className="w-3.5 h-3.5" strokeWidth={1.5} />,
     },
     {
       id: 'mode-saku',
-      label: 'Mode Saku',
-      icon: <Smartphone className="w-5 h-5" />,
+      label: '3. Mode Saku',
+      icon: <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />,
     },
   ];
 
+  const isReady = activeAgenda?.status === 'SIAP TEMPUR';
+
   return (
-    <div className="min-h-dvh bg-slate-200/75 flex justify-center">
-      {/* Mobile-First Centered Frame (Max 430px) */}
+    <div className="min-h-dvh bg-[#050506] relative flex justify-center overflow-x-hidden">
+      {/* Subtle Top Radial Indigo Spotlight */}
       <div
-        className={`w-full max-w-[430px] min-h-dvh flex flex-col relative shadow-[0_0_40px_rgba(15,23,42,0.08)] ${
-          isModeSakuDark ? 'bg-[#090D16]' : 'bg-slate-50'
+        className="pointer-events-none fixed inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 80% 45% at 50% -10%, rgba(94, 106, 210, 0.25), transparent)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Mobile-First Device Frame (Max 430px, 1px rgba(255,255,255,0.08) border) */}
+      <div
+        className={`relative z-10 w-full max-w-[430px] min-h-dvh flex flex-col border-x transition-colors duration-200 ${
+          isDaylightPocket
+            ? 'bg-white border-neutral-200'
+            : 'bg-[#08090A] border-white/[0.08]'
         }`}
       >
-        {/* Compact Sticky Header + Active Session Banner */}
+        {/* Morphing Top Dynamic Island Header */}
         <header
-          className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${
-            isModeSakuDark
-              ? 'bg-[#090D16]/95 border-slate-800 text-white'
-              : 'bg-white/95 border-slate-200 text-slate-900'
+          className={`sticky top-0 z-30 border-b backdrop-blur-xl transition-colors ${
+            isDaylightPocket
+              ? 'bg-white/85 border-neutral-200 text-[#08090A]'
+              : 'bg-[#08090A]/80 border-white/[0.08] text-white'
           }`}
         >
-          <div className="h-12 px-4 flex items-center justify-between gap-3">
-            <span className="font-display text-base font-extrabold tracking-tight whitespace-nowrap shrink-0">
-              Brief<span className="text-amber-500">Kilat</span>
-            </span>
-            {activeSession && (
-              <span
-                className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                  activeSession.status === 'Siap Tayang'
-                    ? isModeSakuDark
-                      ? 'text-emerald-300'
-                      : 'text-emerald-700'
-                    : isModeSakuDark
-                      ? 'text-amber-300'
-                      : 'text-amber-700'
+          <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+            {/* Morphing Dynamic Island Agenda Pill */}
+            {activeAgenda && (
+              <motion.button
+                layout
+                type="button"
+                onClick={() => {
+                  setAgendaDrawerInitialMode('list');
+                  setIsAgendaDrawerOpen(true);
+                }}
+                className={`min-h-[36px] flex-1 min-w-0 inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-left transition-colors active:scale-[0.99] ${
+                  isDaylightPocket
+                    ? 'bg-neutral-100 border-neutral-200 hover:border-neutral-300 text-[#08090A]'
+                    : 'bg-[#0F1012] border-white/[0.1] border-t-white/[0.18] hover:border-white/[0.2] text-white'
                 }`}
+                aria-label="Pilih atau kelola agenda"
               >
-                {activeSession.status}
-              </span>
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#5E6AD2]/20 text-[#5E6AD2] border border-[#5E6AD2]/35 shrink-0 tabular-nums">
+                  {activeAgenda.code}
+                </span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    isReady
+                      ? 'bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.8)]'
+                      : 'bg-[#F59E0B] shadow-[0_0_8px_rgba(245,158,11,0.8)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-medium tracking-tight truncate flex-1">
+                  {activeAgenda.title}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isDaylightPocket ? 'text-neutral-500' : 'text-[#8A8F98]'
+                  }`}
+                  strokeWidth={1.5}
+                />
+              </motion.button>
             )}
-          </div>
 
-          {activeSession && (
-            <div
-              className={`px-4 py-1.5 flex items-center justify-between gap-2 text-xs border-t ${
-                isModeSakuDark
-                  ? 'bg-slate-900 border-slate-800 text-slate-200'
-                  : 'bg-slate-900 border-slate-800 text-white'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-amber-400 font-semibold shrink-0">Sesi Aktif:</span>
-                <span className="font-medium truncate">{activeSession.title}</span>
-              </div>
-              {activeTab !== 'agenda' && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('agenda')}
-                  className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2 whitespace-nowrap shrink-0"
-                >
-                  Ganti
-                </button>
-              )}
+            {/* Quick Actions: Salin Brief WA + ⌘K Command Menu */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyWhatsApp}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all active:scale-[0.97] whitespace-nowrap ${
+                  waCopiedFeedback
+                    ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                    : isDaylightPocket
+                      ? 'bg-neutral-100 border-neutral-200 text-[#08090A] hover:bg-neutral-200/70'
+                      : 'bg-[#0F1012] border-white/[0.1] border-t-white/[0.16] text-white hover:border-white/[0.2]'
+                }`}
+                aria-label="Salin Brief WA"
+              >
+                {waCopiedFeedback ? (
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[#10B981]" strokeWidth={1.5} />
+                )}
+                <span>Salin Brief WA</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsCommandMenuOpen(true)}
+                className={`min-h-[36px] min-w-[38px] inline-flex items-center justify-center gap-0.5 rounded-full border px-2 font-mono text-[11px] font-semibold transition-colors active:scale-[0.97] ${
+                  isDaylightPocket
+                    ? 'bg-neutral-100 border-neutral-200 text-[#08090A] hover:bg-neutral-200/70'
+                    : 'bg-[#0F1012] border-white/[0.1] border-t-white/[0.16] text-[#8A8F98] hover:text-white hover:border-white/[0.2]'
+                }`}
+                aria-label="Buka Command Menu (Cmd+K)"
+                title="Command Menu (⌘K)"
+              >
+                <Command className="w-3 h-3" strokeWidth={1.5} />
+                <span>K</span>
+              </button>
             </div>
-          )}
+          </div>
         </header>
 
-        {/* Scrollable Content Viewport */}
-        <main className="flex-1 px-4 pt-4 pb-24">
-          {activeTab === 'agenda' && (
-            <div className="mb-4 rounded-2xl border border-slate-200 bg-white px-4 py-3">
-              <p className="text-xs font-semibold text-slate-900 leading-relaxed">
-                Kuasai Pertanyaan Jebakan, Amankan Pesan Kunci dalam 60 Detik.
-              </p>
-            </div>
-          )}
+        {/* Main Content Viewport (with 220ms Skeleton Shimmer on Agenda Switch) */}
+        <main className="flex-1 px-4 pt-4 pb-28">
+          {isSwitchingAgenda ? (
+            <AgendaSkeleton activeTab={activeTab} />
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={`${activeTab}-${activeAgenda?.id ?? ''}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeTab === 'poin-kunci' && activeAgenda && (
+                  <PoinKunciTab
+                    agenda={activeAgenda}
+                    onUpdateAgenda={updateActiveAgenda}
+                    onOpenNewAgenda={() => {
+                      setAgendaDrawerInitialMode('create');
+                      setIsAgendaDrawerOpen(true);
+                    }}
+                    onCopyWhatsApp={handleCopyWhatsApp}
+                  />
+                )}
 
-          {activeTab === 'agenda' && (
-            <AgendaTab
-              sessions={store.sessions}
-              activeSessionId={activeSession?.id ?? ''}
-              onSelectSession={handleSelectSession}
-              onOpenCreate={() => {
-                setEditingSession(null);
-                setIsAgendaSheetOpen(true);
-              }}
-              onOpenEdit={(session) => {
-                setEditingSession(session);
-                setIsAgendaSheetOpen(true);
-              }}
-              onDeleteSession={handleDeleteSession}
-              onToggleStatus={handleToggleStatus}
-              onCopyWhatsApp={handleCopyWhatsApp}
-              onDeleteLog={handleDeleteLog}
-              onNavigateTab={setActiveTab}
-            />
-          )}
+                {activeTab === 'anti-jebakan' && activeAgenda && (
+                  <AntiJebakanTab
+                    agenda={activeAgenda}
+                    onOpenAddTrap={() => {
+                      setEditingTrap(null);
+                      setIsTrapModalOpen(true);
+                    }}
+                    onOpenEditTrap={(trap) => {
+                      setEditingTrap(trap);
+                      setIsTrapModalOpen(true);
+                    }}
+                    onCopyCue={(text) =>
+                      copyToClipboard(text, 'Kalimat pembelok disalin')
+                    }
+                  />
+                )}
 
-          {activeTab === 'message-house' && activeSession && (
-            <MessageHouseTab
-              session={activeSession}
-              onUpdateSession={updateActiveSession}
-            />
-          )}
-
-          {activeTab === 'bridging' && activeSession && (
-            <BridgingTab
-              session={activeSession}
-              onOpenCreateQA={() => {
-                setEditingQA(null);
-                setIsQASheetOpen(true);
-              }}
-              onOpenEditQA={(qa) => {
-                setEditingQA(qa);
-                setIsQASheetOpen(true);
-              }}
-              onUpdateQAInline={handleUpdateQAInline}
-              onDeleteQA={handleDeleteQA}
-            />
-          )}
-
-          {activeTab === 'mode-saku' && activeSession && (
-            <ModeSakuTab
-              session={activeSession}
-              theme={store.preferences.pocketTheme}
-              fontSize={store.preferences.pocketFontSize}
-              onChangeTheme={handleChangePocketTheme}
-              onChangeFontSize={handleChangePocketFontSize}
-              onOpenLogSheet={() => setIsLogSheetOpen(true)}
-              onDeleteLog={(logId) => handleDeleteLog(activeSession.id, logId)}
-              onCopyWhatsApp={handleCopyWhatsApp}
-            />
+                {activeTab === 'mode-saku' && activeAgenda && (
+                  <ModeSakuTab
+                    agenda={activeAgenda}
+                    subMode={pocketSubMode}
+                    onChangeSubMode={setPocketSubMode}
+                    theme={store.preferences.pocketTheme}
+                    fontScale={store.preferences.pocketFontScale}
+                    soundEnabled={store.preferences.drillSoundEnabled}
+                    onChangeTheme={handleChangeTheme}
+                    onChangeFontScale={handleChangeFontScale}
+                    onToggleSound={handleToggleSound}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
           )}
         </main>
 
-        {/* Non-blocking Toast Feedback */}
-        {toastMessage && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[398px] pointer-events-none flex justify-center">
-            <div className="inline-flex items-center gap-2 rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs font-semibold shadow-lg border border-slate-700">
-              <Check className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="truncate">{toastMessage}</span>
-            </div>
-          </div>
-        )}
+        {/* Animated Checkmark Toast */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[398px] pointer-events-none flex justify-center"
+            >
+              <div className="inline-flex items-center gap-2 rounded-full bg-[#0F1012]/95 backdrop-blur-xl text-white px-3.5 py-2 text-xs font-medium border border-white/[0.12] border-t-white/[0.2] shadow-2xl">
+                <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" strokeWidth={2} />
+                <span className="truncate">{toast}</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {/* Fixed Bottom Navigation Bar (4 Tabs) */}
-        <nav
-          aria-label="Navigasi Utama"
-          className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 border-t backdrop-blur-md pb-safe transition-colors ${
-            isModeSakuDark
-              ? 'bg-[#090D16]/95 border-slate-800'
-              : 'bg-white/95 border-slate-200'
-          }`}
-        >
-          <div className="grid grid-cols-4 h-16 items-center">
-            {navItems.map((item) => {
-              const isActive = activeTab === item.id;
+        {/* Shared-Layout Floating Glass Bottom Dock (layoutId="appBottomDockPill") */}
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-[406px] pb-safe">
+          <nav
+            aria-label="Navigasi Utama BriefKilat"
+            className={`grid grid-cols-3 p-1.5 rounded-full border backdrop-blur-xl transition-colors ${
+              isDaylightPocket
+                ? 'bg-white/90 border-neutral-200 shadow-lg'
+                : 'bg-[#0F1012]/90 border-white/[0.08] border-t-white/[0.15] shadow-[0_16px_40px_-10px_rgba(0,0,0,0.85)]'
+            }`}
+          >
+            {dockTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
               return (
                 <button
-                  key={item.id}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-1 px-1 transition-colors ${
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative z-10 min-h-[44px] flex items-center justify-center gap-1.5 rounded-full px-2 py-2 transition-colors ${
                     isActive
-                      ? isModeSakuDark
-                        ? 'text-amber-400'
-                        : 'text-slate-900'
-                      : isModeSakuDark
-                        ? 'text-slate-400 hover:text-slate-200'
-                        : 'text-slate-500 hover:text-slate-800'
+                      ? 'text-white'
+                      : isDaylightPocket
+                        ? 'text-neutral-600 hover:text-[#08090A]'
+                        : 'text-[#8A8F98] hover:text-white'
                   }`}
                 >
                   {isActive && (
-                    <span
-                      className={`absolute top-0 h-0.5 w-8 rounded-full ${
-                        isModeSakuDark ? 'bg-amber-400' : 'bg-slate-900'
+                    <motion.span
+                      layoutId="appBottomDockPill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                      className={`absolute inset-0 rounded-full -z-10 ${
+                        isDaylightPocket
+                          ? 'bg-[#08090A]'
+                          : 'bg-white/[0.12] border border-white/[0.14] shadow-[0_0_20px_-4px_rgba(94,106,210,0.55)]'
                       }`}
-                      aria-hidden="true"
                     />
                   )}
-                  {item.icon}
+                  {tab.icon}
                   <span className="text-[11px] font-semibold tracking-tight whitespace-nowrap">
-                    {item.label}
+                    {tab.label}
                   </span>
                 </button>
               );
             })}
-          </div>
-        </nav>
+          </nav>
+        </div>
 
-        {/* Bottom Sheets */}
-        <AgendaSheet
-          isOpen={isAgendaSheetOpen}
-          editingSession={editingSession}
-          onClose={() => {
-            setIsAgendaSheetOpen(false);
-            setEditingSession(null);
+        {/* Modals & Drawers */}
+        <AgendaDrawer
+          isOpen={isAgendaDrawerOpen}
+          initialMode={agendaDrawerInitialMode}
+          agendas={store.agendas}
+          activeAgendaId={activeAgenda?.id ?? ''}
+          onClose={() => setIsAgendaDrawerOpen(false)}
+          onSelectAgenda={(id) => {
+            triggerAgendaSwitchSkeleton(id);
+            const found = store.agendas.find((a) => a.id === id);
+            if (found) showToast(`${found.code} aktif`);
           }}
-          onSave={handleSaveAgenda}
+          onToggleStatus={handleToggleStatus}
+          onCreateAgenda={handleCreateAgenda}
+          onEditAgenda={handleEditAgenda}
+          onDeleteAgenda={handleDeleteAgenda}
+          onResetSeedData={handleResetSeedData}
         />
 
-        <QASheet
-          isOpen={isQASheetOpen}
-          editingQA={editingQA}
-          onClose={() => {
-            setIsQASheetOpen(false);
-            setEditingQA(null);
+        <CommandMenu
+          isOpen={isCommandMenuOpen}
+          agendas={store.agendas}
+          activeAgendaId={activeAgenda?.id ?? ''}
+          onClose={() => setIsCommandMenuOpen(false)}
+          onSelectAgenda={(id) => {
+            triggerAgendaSwitchSkeleton(id);
+            const found = store.agendas.find((a) => a.id === id);
+            if (found) showToast(`${found.code} aktif`);
           }}
-          onSave={handleSaveQA}
+          onCreateNewAgenda={() => {
+            setAgendaDrawerInitialMode('create');
+            setIsAgendaDrawerOpen(true);
+          }}
+          onJumpContekan={() => {
+            setPocketSubMode('contekan');
+            setActiveTab('mode-saku');
+          }}
+          onLaunchLatihan={() => {
+            setPocketSubMode('latihan');
+            setActiveTab('mode-saku');
+          }}
+          onJumpAntiJebakan={() => {
+            setActiveTab('anti-jebakan');
+          }}
+          onCopyWhatsApp={handleCopyWhatsApp}
         />
 
-        {activeSession && (
-          <InterviewLogSheet
-            isOpen={isLogSheetOpen}
-            sessionTitle={activeSession.title}
-            isDark={isModeSakuDark}
-            onClose={() => setIsLogSheetOpen(false)}
-            onSave={handleSaveInterviewLog}
-          />
-        )}
+        <TrapModal
+          isOpen={isTrapModalOpen}
+          editingTrap={editingTrap}
+          canDelete={(activeAgenda?.trapPatterns.length ?? 0) > 1}
+          onClose={() => {
+            setIsTrapModalOpen(false);
+            setEditingTrap(null);
+          }}
+          onSave={handleSaveTrap}
+          onDelete={handleDeleteTrap}
+        />
       </div>
     </div>
   );
