@@ -1,0 +1,6 @@
+{
+  "name": "BriefKilat",
+  "description": "Kuasai Pertanyaan Jebakan, Amankan Pesan Kunci dalam 60 Detik. Aplikasi persiapan doorstop interview untuk tim humas dan juru bicara.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
