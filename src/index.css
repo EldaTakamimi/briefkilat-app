@@ -3,8 +3,19 @@
 
 @layer base {
   :root {
-    --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans JP', 'Noto Sans SC', sans-serif;
+    --font-sans: 'DM Sans', 'Noto Sans JP', 'Noto Sans SC', sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --bg-void: #050506;
+    --bg-canvas: #08090A;
+    --surface-1: #0F1012;
+    --surface-2: #15171A;
+    --surface-3: #1C1E22;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --text-primary: #F7F8F8;
+    --text-secondary: #9CA3AF;
+    --text-muted: #6B7280;
   }
 
   html {
@@ -13,7 +24,9 @@
   }
 
   h1, h2, h3, .font-display {
-    letter-spacing: -0.03em;
+    font-family: var(--font-display);
+    letter-spacing: -0.035em;
+    line-height: 1.2;
   }
 
   .font-mono {
@@ -30,12 +43,34 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Linear top-lit card surface */
-.linear-card {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 100%), #0F1012;
+/* Top-Lit Specular Edge Rule */
+.specular-surface-1 {
+  background-color: #0F1012;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    0 16px 36px -12px rgba(0, 0, 0, 0.85);
 }
 
-/* Dark skeleton shimmer for 220ms agenda switch */
+.specular-surface-3 {
+  background-color: #1C1E22;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    0 16px 36px -12px rgba(0, 0, 0, 0.85);
+}
+
+/* 40x40 Architectural Crosshair Hairline Grid */
+.architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, black 30%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, black 30%, transparent 100%);
+}
+
+/* Dark Skeleton Shimmer */
 @keyframes linear-shimmer {
   0% {
     background-position: -200% 0;
@@ -56,7 +91,6 @@
   animation: linear-shimmer 1.1s infinite linear;
 }
 
-/* Hide scrollbars cleanly */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

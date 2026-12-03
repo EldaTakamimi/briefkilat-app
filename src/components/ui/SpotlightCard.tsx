@@ -5,6 +5,7 @@ interface SpotlightCardProps {
   children: React.ReactNode;
   className?: string;
   spotlightColor?: string;
+  accentBarColor?: string;
   onClick?: () => void;
   asButton?: boolean;
 }
@@ -13,6 +14,7 @@ export const SpotlightCard: React.FC<SpotlightCardProps> = ({
   children,
   className = '',
   spotlightColor = 'rgba(94, 106, 210, 0.18)',
+  accentBarColor,
   onClick,
   asButton = false,
 }) => {
@@ -30,9 +32,27 @@ export const SpotlightCard: React.FC<SpotlightCardProps> = ({
     mouseY.set(-999);
   };
 
-  const spotlightBackground = useMotionTemplate`radial-gradient(220px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 75%)`;
+  const spotlightBackground = useMotionTemplate`radial-gradient(220px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 76%)`;
 
-  const baseClasses = `group relative overflow-hidden rounded-2xl linear-card border border-white/[0.08] border-t-white/[0.16] transition-colors ${className}`;
+  const baseClasses = `group relative overflow-hidden rounded-[16px] specular-surface-1 transition-colors ${className}`;
+
+  const content = (
+    <>
+      <motion.div
+        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200"
+        style={{ background: spotlightBackground }}
+        aria-hidden="true"
+      />
+      {accentBarColor && (
+        <div
+          className="pointer-events-none absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full"
+          style={{ backgroundColor: accentBarColor }}
+          aria-hidden="true"
+        />
+      )}
+      <div className="relative z-10">{children}</div>
+    </>
+  );
 
   if (asButton) {
     return (
@@ -43,12 +63,7 @@ export const SpotlightCard: React.FC<SpotlightCardProps> = ({
         onPointerLeave={handlePointerLeave}
         className={`${baseClasses} text-left`}
       >
-        <motion.div
-          className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200"
-          style={{ background: spotlightBackground }}
-          aria-hidden="true"
-        />
-        <div className="relative z-10">{children}</div>
+        {content}
       </button>
     );
   }
@@ -59,12 +74,7 @@ export const SpotlightCard: React.FC<SpotlightCardProps> = ({
       onPointerLeave={handlePointerLeave}
       className={baseClasses}
     >
-      <motion.div
-        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200"
-        style={{ background: spotlightBackground }}
-        aria-hidden="true"
-      />
-      <div className="relative z-10">{children}</div>
+      {content}
     </div>
   );
 };

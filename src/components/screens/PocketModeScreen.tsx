@@ -15,45 +15,51 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { AppTranslation } from '../../i18n/appTranslations';
 import {
-  BriefAgenda,
-  DrillQuestion,
+  Brief,
   PocketFontScale,
   PocketSubMode,
   PocketTheme,
-} from '../types';
-import { playSoftCompletionChime } from '../utils/storage';
-import { SpotlightCard } from './SpotlightCard';
+  TrapPattern,
+} from '../../types/brief';
+import { playSoftCompletionChime } from '../../utils/storage';
+import { SpotlightCard } from '../ui/SpotlightCard';
 
-interface ModeSakuTabProps {
-  agenda: BriefAgenda;
+interface PocketModeScreenProps {
+  brief: Brief;
+  traps: TrapPattern[];
   subMode: PocketSubMode;
-  onChangeSubMode: (mode: PocketSubMode) => void;
   theme: PocketTheme;
   fontScale: PocketFontScale;
   soundEnabled: boolean;
+  t: AppTranslation;
+  onChangeSubMode: (mode: PocketSubMode) => void;
   onChangeTheme: (theme: PocketTheme) => void;
   onChangeFontScale: (scale: PocketFontScale) => void;
   onToggleSound: () => void;
+  onUrgencyChange: (isUrgentFinal3s: boolean) => void;
 }
 
 const DRILL_DURATION_MS = 15000;
 const SVG_RADIUS = 50;
 const SVG_CIRCUMFERENCE = 2 * Math.PI * SVG_RADIUS;
 
-export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
-  agenda,
+const PocketModeScreen: React.FC<PocketModeScreenProps> = ({
+  brief,
+  traps,
   subMode,
-  onChangeSubMode,
   theme,
   fontScale,
   soundEnabled,
+  t,
+  onChangeSubMode,
   onChangeTheme,
   onChangeFontScale,
   onToggleSound,
+  onUrgencyChange,
 }) => {
-  // Drill 15.0s Precision State
-  const [currentDrillIdx, setCurrentDrillIdx] = useState(0);
+  const [currentIdx, setCurrentIdx] = useState(0);
   const [remainingMs, setRemainingMs] = useState(DRILL_DURATION_MS);
   const [isRunning, setIsRunning] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
@@ -62,46 +68,31 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
   const endTimestampRef = useRef<number>(0);
   const chimePlayedRef = useRef<boolean>(false);
 
-  const isDaylight = subMode === 'contekan' && theme === 'daylight';
+  const isDaylight = subMode === 'cue-5s' && theme === 'daylight';
   const isExtraLarge = fontScale === 'extra-large';
 
-  const drillPool: DrillQuestion[] = useMemo(() => {
-    const pool: DrillQuestion[] = [...agenda.drillQuestions];
-    agenda.trapPatterns.forEach((trap) => {
-      const exists = pool.some(
-        (q) =>
-          q.trapCategory === trap.category &&
-          q.question.toLowerCase() === trap.sampleTrap.toLowerCase(),
-      );
-      if (!exists && trap.sampleTrap.trim()) {
-        pool.push({
-          id: `trap-${trap.id}`,
-          trapCategory: trap.category,
-          question: trap.sampleTrap,
-          recommendedPivot: trap.pivotFormula,
-        });
-      }
-    });
-    if (pool.length === 0) {
-      pool.push({
-        id: 'fallback-drill',
-        trapCategory: 'Spekulasi',
-        question: 'Bagaimana kalau masalah ini terulang kembali minggu depan?',
-        recommendedPivot:
-          'Kami tidak berspekulasi atas skenario andai-andai. Yang sudah terverifikasi berjalan adalah:',
-      });
-    }
-    return pool;
-  }, [agenda.drillQuestions, agenda.trapPatterns]);
+  const drillPool = useMemo(() => {
+    if (traps.length > 0) return traps;
+    return [
+      {
+        id: 'fallback-trap',
+        category: 'spekulasi' as const,
+        label: t.trapRouter.categories.spekulasi,
+        sampleQuestion: 'Bagaimana kalau masalah ini terulang minggu depan?',
+        pivotPhrase: 'Yang sudah terverifikasi berjalan saat ini adalah:',
+        recommendedFactOrder: 1 as const,
+      },
+    ];
+  }, [traps, t]);
 
   useEffect(() => {
-    setCurrentDrillIdx(0);
+    setCurrentIdx(0);
     setRemainingMs(DRILL_DURATION_MS);
     setIsRunning(false);
     setIsFinished(false);
     setIsHoldingFacts(false);
     chimePlayedRef.current = false;
-  }, [agenda.id]);
+  }, [brief.id]);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -123,19 +114,24 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
     return () => window.clearInterval(interval);
   }, [isRunning, soundEnabled]);
 
-  const activeDrill = drillPool[currentDrillIdx % drillPool.length];
   const secondsFloat = remainingMs / 1000;
+  const isUrgentFinal3s =
+    subMode === 'drill-15s' && secondsFloat <= 3.0 && (isRunning || isFinished);
+
+  useEffect(() => {
+    onUrgencyChange(isUrgentFinal3s);
+    return () => onUrgencyChange(false);
+  }, [isUrgentFinal3s, onUrgencyChange]);
+
+  const activeTrap = drillPool[currentIdx % drillPool.length];
   const formattedTime = `${secondsFloat.toFixed(1)}s`;
   const strokeDashoffset = SVG_CIRCUMFERENCE * (1 - remainingMs / DRILL_DURATION_MS);
 
-  // Indigo (15-6s) -> Amber (5-4s) -> Pulsing Crimson (3-0s)
   const getRingColor = () => {
     if (secondsFloat > 6) return '#5E6AD2';
-    if (secondsFloat >= 3.5) return '#F59E0B';
+    if (secondsFloat > 3.0) return '#F59E0B';
     return '#EF4444';
   };
-
-  const isPulsingCrimson = secondsFloat <= 3.5 && (isRunning || isFinished);
 
   const handleStartPause = () => {
     if (remainingMs <= 0) {
@@ -164,17 +160,17 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
     setIsHoldingFacts(false);
 
     if (drillPool.length <= 1) return;
-    let nextIdx = Math.floor(Math.random() * drillPool.length);
-    if (nextIdx === currentDrillIdx % drillPool.length) {
-      nextIdx = (currentDrillIdx + 1) % drillPool.length;
+    let next = Math.floor(Math.random() * drillPool.length);
+    if (next === currentIdx % drillPool.length) {
+      next = (currentIdx + 1) % drillPool.length;
     }
-    setCurrentDrillIdx(nextIdx);
+    setCurrentIdx(next);
   };
 
   return (
     <div
       className={`-mx-4 -mt-4 px-4 pt-4 pb-8 min-h-[calc(100dvh-132px)] space-y-4 transition-colors duration-200 ${
-        isDaylight ? 'bg-white text-[#08090A]' : 'bg-transparent text-white'
+        isDaylight ? 'bg-white text-[#08090A]' : 'bg-transparent text-[#F7F8F8]'
       }`}
     >
       {/* Segmented Sliding Pill (layoutId="pocketSubTab") */}
@@ -185,12 +181,12 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
             : 'bg-[#0F1012] border-white/[0.08]'
         }`}
         role="tablist"
-        aria-label="Mode Saku"
+        aria-label={t.nav.pocketMode}
       >
         {(
           [
-            { id: 'contekan', label: 'Contekan 5 Detik' },
-            { id: 'latihan', label: 'Latihan 15 Detik' },
+            { id: 'cue-5s', label: t.pocketMode.cue5s },
+            { id: 'drill-15s', label: t.pocketMode.drill15s },
           ] as { id: PocketSubMode; label: string }[]
         ).map((tab) => {
           const active = subMode === tab.id;
@@ -202,18 +198,16 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
               aria-selected={active}
               onClick={() => {
                 onChangeSubMode(tab.id);
-                if (tab.id === 'contekan') {
+                if (tab.id === 'cue-5s') {
                   setIsRunning(false);
                 }
               }}
               className={`relative z-10 min-h-[38px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                 active
-                  ? isDaylight
-                    ? 'text-white'
-                    : 'text-white'
+                  ? 'text-white'
                   : isDaylight
                     ? 'text-neutral-600 hover:text-neutral-900'
-                    : 'text-[#8A8F98] hover:text-white'
+                    : 'text-[#9CA3AF] hover:text-[#F7F8F8]'
               }`}
             >
               {active && (
@@ -223,7 +217,7 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   className={`absolute inset-0 rounded-full -z-10 ${
                     isDaylight
                       ? 'bg-[#08090A]'
-                      : 'bg-[#5E6AD2] shadow-[0_0_20px_-4px_rgba(94,106,210,0.6)]'
+                      : 'bg-[#10B981]/25 border border-[#10B981]/45 shadow-[0_0_20px_-4px_rgba(16,185,129,0.5)]'
                   }`}
                 />
               )}
@@ -234,15 +228,15 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
       </div>
 
       {/* SUB-MODE A: CONTEKAN 5 DETIK */}
-      {subMode === 'contekan' && (
+      {subMode === 'cue-5s' && (
         <div className="space-y-4">
           {/* Animated 5-Second Visual Scan Progress Bar */}
           <div className="space-y-1.5 px-0.5">
-            <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider">
-              <span className={isDaylight ? 'text-neutral-500' : 'text-[#8A8F98]'}>
-                Glance Mode · {agenda.code}
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span className={isDaylight ? 'text-neutral-500' : 'text-[#9CA3AF]'}>
+                {t.pocketMode.glanceTag} · {brief.code}
               </span>
-              <span className="text-[#10B981]">Target Baca 5.0s</span>
+              <span className="text-[#10B981]">{t.pocketMode.scanTarget}</span>
             </div>
             <div
               className={`h-1 w-full rounded-full overflow-hidden ${
@@ -250,7 +244,7 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
               }`}
             >
               <motion.div
-                key={`${agenda.id}-${subMode}`}
+                key={`${brief.id}-${subMode}`}
                 initial={{ width: '0%' }}
                 animate={{ width: '100%' }}
                 transition={{ duration: 5, ease: 'linear' }}
@@ -261,36 +255,36 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
 
           {/* Theme & Font Scale Controls */}
           <div
-            className={`flex items-center justify-between gap-2 rounded-2xl border p-1.5 ${
+            className={`flex items-center justify-between gap-2 rounded-[16px] border p-1.5 ${
               isDaylight
                 ? 'bg-neutral-50 border-neutral-200'
-                : 'bg-[#0F1012] border-white/[0.08]'
+                : 'specular-surface-1'
             }`}
           >
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onChangeTheme('obsidian')}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                   !isDaylight
-                    ? 'bg-white text-[#08090A] font-semibold'
+                    ? 'bg-[#F7F8F8] text-[#08090A] font-semibold'
                     : 'text-neutral-600 hover:text-neutral-900'
                 }`}
               >
                 <Moon className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Obsidian</span>
+                <span>{t.pocketMode.obsidianLabel}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onChangeTheme('daylight')}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                   isDaylight
                     ? 'bg-[#08090A] text-white font-semibold'
-                    : 'text-[#8A8F98] hover:text-white'
+                    : 'text-[#9CA3AF] hover:text-[#F7F8F8]'
                 }`}
               >
                 <Sun className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Daylight</span>
+                <span>{t.pocketMode.daylightLabel}</span>
               </button>
             </div>
 
@@ -299,43 +293,49 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
               onClick={() =>
                 onChangeFontScale(isExtraLarge ? 'normal' : 'extra-large')
               }
-              className={`min-h-[34px] inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] inline-flex items-center gap-1 rounded-[10px] border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 isDaylight
                   ? 'border-neutral-200 bg-white text-[#08090A] hover:bg-neutral-100'
-                  : 'border-white/[0.1] bg-white/[0.04] text-white hover:bg-white/[0.08]'
+                  : 'border-white/[0.1] bg-[#15171A] text-[#F7F8F8] hover:bg-white/[0.08]'
               }`}
             >
-              <Type className="w-3.5 h-3.5 text-[#5E6AD2]" strokeWidth={1.5} />
-              <span>{isExtraLarge ? 'Ekstra Besar' : 'Normal'}</span>
+              <Type className="w-3.5 h-3.5 text-[#10B981]" strokeWidth={1.5} />
+              <span>
+                {isExtraLarge ? t.pocketMode.textLarge : t.pocketMode.textNormal}
+              </span>
             </button>
           </div>
 
-          {/* 3 Key Facts — Bold Scannable Typography, Zero Edit Buttons */}
-          <section className="space-y-2.5">
-            {agenda.keyFacts.map((fact, idx) => (
+          {/* 3 Key Facts — Zero Edit Buttons */}
+          <section className="space-y-3">
+            {brief.facts.map((fact) => (
               <div
-                key={idx}
-                className={`rounded-2xl border p-4 flex items-start gap-3 transition-colors ${
+                key={fact.id}
+                className={`relative overflow-hidden rounded-[16px] border p-4 pl-5 flex items-start gap-3 transition-colors ${
                   isDaylight
                     ? 'bg-white border-neutral-200 shadow-xs'
-                    : 'linear-card border-white/[0.08] border-t-white/[0.16]'
+                    : 'specular-surface-1'
                 }`}
               >
+                <div
+                  className="pointer-events-none absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full bg-[#10B981]"
+                  aria-hidden="true"
+                />
                 <span
-                  className={`font-mono text-xs font-bold rounded-lg px-2 py-0.5 tabular-nums shrink-0 mt-0.5 border ${
+                  className={`font-mono text-xs font-bold rounded-[8px] px-2 py-0.5 tabular-nums shrink-0 mt-0.5 border ${
                     isDaylight
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-[#10B981]/12 text-[#10B981] border-[#10B981]/30'
+                      : 'bg-[#10B981]/12 text-[#10B981] border-[#10B981]/32'
                   }`}
                 >
-                  0{idx + 1}
+                  0{fact.order}
                 </span>
                 <p
                   className={`font-bold tracking-tight leading-snug ${
                     isExtraLarge ? 'text-xl' : 'text-base'
-                  } ${isDaylight ? 'text-[#08090A]' : 'text-white'}`}
+                  } ${isDaylight ? 'text-[#08090A]' : 'text-[#F7F8F8]'}`}
                 >
-                  {fact.trim() || `Fakta ${idx + 1} belum diisi.`}
+                  {fact.text.trim() || '—'}
                 </p>
               </div>
             ))}
@@ -343,12 +343,26 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
 
           {/* High-Contrast Crimson JANGAN SEBUT Warning Box */}
           <section
-            className={`rounded-2xl border p-4 space-y-2 ${
+            className={`relative overflow-hidden rounded-[22px] border p-4 pl-5 space-y-2 ${
               isDaylight
                 ? 'bg-red-50 border-red-300 text-red-950'
-                : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-white'
+                : 'text-[#F7F8F8]'
             }`}
+            style={
+              isDaylight
+                ? undefined
+                : {
+                    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                    borderColor: 'rgba(239, 68, 68, 0.38)',
+                    boxShadow:
+                      'inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 16px 36px -12px rgba(239, 68, 68, 0.24)',
+                  }
+            }
           >
+            <div
+              className="pointer-events-none absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full bg-[#EF4444]"
+              aria-hidden="true"
+            />
             <div className="flex items-center gap-2">
               <ShieldAlert
                 className={`w-4 h-4 shrink-0 ${
@@ -361,44 +375,41 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   isDaylight ? 'text-red-700' : 'text-[#EF4444]'
                 }`}
               >
-                JANGAN SEBUT
+                {t.pocketMode.redLineTitle}
               </span>
             </div>
             <p
               className={`font-bold leading-snug ${
-                isExtraLarge ? 'text-lg' : 'text-sm'
-              } ${isDaylight ? 'text-red-950' : 'text-red-50'}`}
+                isExtraLarge ? 'text-lg' : 'text-[15px]'
+              } ${isDaylight ? 'text-red-950' : 'text-[#F7F8F8]'}`}
             >
-              {agenda.redLine.trim() || 'Tidak ada catatan pantangan.'}
+              {brief.redLine.text.trim() || '—'}
             </p>
           </section>
         </div>
       )}
 
-      {/* SUB-MODE B: LATIHAN 15 DETIK (Car-Ride Pressure Drill) */}
-      {subMode === 'latihan' && (
+      {/* SUB-MODE B: LATIHAN 15 DETIK */}
+      {subMode === 'drill-15s' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between px-0.5">
             <div>
-              <h2 className="text-sm font-bold text-white">
-                Latihan 15 Detik di Mobil
+              <h2 className="text-base font-bold text-[#F7F8F8]">
+                {t.pocketMode.drillTitle}
               </h2>
-              <p className="text-xs text-[#8A8F98]">
-                Uji refleks pembelok &amp; ingatan di bawah tekanan.
-              </p>
+              <p className="text-xs text-[#9CA3AF]">{t.pocketMode.drillSubtitle}</p>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onToggleSound}
-                className={`min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-xl border transition-colors ${
+                className={`min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-[10px] border transition-colors ${
                   soundEnabled
                     ? 'bg-[#5E6AD2]/15 border-[#5E6AD2]/40 text-[#5E6AD2]'
-                    : 'bg-white/[0.04] border-white/[0.08] text-[#8A8F98]'
+                    : 'bg-[#15171A] border-white/[0.08] text-[#9CA3AF]'
                 }`}
-                aria-label={soundEnabled ? 'Bisukan suara selesai' : 'Aktifkan suara selesai'}
-                title={soundEnabled ? 'Suara bel aktif saat 0.0s' : 'Suara bel nonaktif'}
+                aria-label="Toggle timer sound"
               >
                 {soundEnabled ? (
                   <Volume2 className="w-4 h-4" strokeWidth={1.5} />
@@ -406,40 +417,48 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   <VolumeX className="w-4 h-4" strokeWidth={1.5} />
                 )}
               </button>
-              <span className="font-mono text-xs text-[#8A8F98] tabular-nums">
-                {(currentDrillIdx % drillPool.length) + 1}/{drillPool.length}
+              <span className="font-mono text-xs text-[#9CA3AF] tabular-nums">
+                {(currentIdx % drillPool.length) + 1}/{drillPool.length}
               </span>
             </div>
           </div>
 
-          {/* Interactive Flashcard Simulator */}
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeDrill.id}
+              key={activeTrap.id}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
               <SpotlightCard
-                spotlightColor="rgba(94, 106, 210, 0.2)"
+                spotlightColor={
+                  isUrgentFinal3s
+                    ? 'rgba(239, 68, 68, 0.24)'
+                    : 'rgba(94, 106, 210, 0.22)'
+                }
                 className="p-5 space-y-5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/35 px-2.5 py-0.5 text-[11px] font-semibold text-[#F59E0B]">
-                    {activeDrill.trapCategory}
+                  <span
+                    className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.32)',
+                      color: '#F59E0B',
+                    }}
+                  >
+                    {t.trapRouter.categories[activeTrap.category]}
                   </span>
 
-                  {/* Voice-Wave Equalizer Bars while Running */}
+                  {/* Animated Voice-Wave Equalizer Bars while Running */}
                   <div className="flex items-center gap-1 h-4" aria-hidden="true">
                     {[0.6, 1, 0.45, 0.85, 0.55].map((scale, barIdx) => (
                       <motion.span
                         key={barIdx}
                         animate={
                           isRunning
-                            ? {
-                                scaleY: [0.25, scale, 0.35, 0.95, 0.3],
-                              }
+                            ? { scaleY: [0.25, scale, 0.35, 0.95, 0.3] }
                             : { scaleY: 0.25 }
                         }
                         transition={
@@ -458,20 +477,16 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   </div>
                 </div>
 
-                <p className="text-base font-semibold tracking-tight text-white leading-snug">
-                  &ldquo;{activeDrill.question}&rdquo;
+                <p className="text-base font-semibold tracking-tight text-[#F7F8F8] leading-snug">
+                  &ldquo;{activeTrap.sampleQuestion}&rdquo;
                 </p>
 
                 {/* Precision Animated SVG Circular Countdown Ring (15.0s) */}
                 <div className="flex flex-col items-center justify-center py-1">
                   <motion.div
-                    animate={
-                      isPulsingCrimson
-                        ? { scale: [1, 1.03, 1] }
-                        : { scale: 1 }
-                    }
+                    animate={isUrgentFinal3s ? { scale: [1, 1.03, 1] } : { scale: 1 }}
                     transition={
-                      isPulsingCrimson
+                      isUrgentFinal3s
                         ? { duration: 0.7, repeat: Infinity, ease: 'easeInOut' }
                         : { duration: 0.2 }
                     }
@@ -500,9 +515,7 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                         strokeLinecap="round"
                         strokeDasharray={SVG_CIRCUMFERENCE}
                         strokeDashoffset={strokeDashoffset}
-                        style={{
-                          transition: 'stroke 250ms ease',
-                        }}
+                        style={{ transition: 'stroke 250ms ease' }}
                       />
                     </svg>
 
@@ -510,35 +523,46 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                       <span
                         className={`font-mono text-2xl font-bold tracking-tight tabular-nums ${
                           secondsFloat > 6
-                            ? 'text-white'
-                            : secondsFloat >= 3.5
+                            ? 'text-[#F7F8F8]'
+                            : secondsFloat > 3.0
                               ? 'text-[#F59E0B]'
                               : 'text-[#EF4444]'
                         }`}
                       >
                         {formattedTime}
                       </span>
-                      <span className="font-mono text-[10px] text-[#8A8F98] mt-0.5">
-                        {isFinished ? 'WAKTU HABIS' : isRunning ? 'BERBICARA' : 'SIAP'}
+                      <span className="font-mono text-[11px] text-[#9CA3AF] mt-0.5">
+                        {isFinished
+                          ? t.pocketMode.statusDone
+                          : isRunning
+                            ? t.pocketMode.statusSpeaking
+                            : t.pocketMode.statusReady}
                       </span>
                     </div>
                   </motion.div>
 
                   {isFinished && (
-                    <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#10B981]/12 border border-[#10B981]/30 px-3 py-1 text-[11px] font-medium text-[#10B981]">
+                    <div
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium"
+                      style={{
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        border: '1px solid rgba(16, 185, 129, 0.32)',
+                        color: '#10B981',
+                      }}
+                    >
                       <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span>Selesai · Evaluasi poin kunci Anda</span>
+                      <span>{t.pocketMode.doneBadge}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Controls: Reset, Start / Pause, Next Question */}
+                {/* Controls */}
                 <div className="grid grid-cols-[auto_1fr_1.2fr] gap-2">
                   <button
                     type="button"
                     onClick={handleReset}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.04] text-white hover:bg-white/[0.08] transition-colors"
-                    aria-label="Reset timer 15 detik"
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-[10px] border border-white/[0.1] bg-[#15171A] text-[#F7F8F8] hover:bg-white/[0.08] transition-colors"
+                    aria-label="Reset timer"
                   >
                     <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
                   </button>
@@ -546,17 +570,19 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   <button
                     type="button"
                     onClick={handleStartPause}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#5E6AD2] hover:bg-[#6B77DF] px-3 py-2.5 text-xs font-semibold text-white active:scale-[0.98] transition-all whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-[#5E6AD2] hover:bg-[#6B77DF] px-3 py-2.5 text-xs font-semibold text-white active:scale-[0.98] transition-all whitespace-nowrap"
                   >
                     {isRunning ? (
                       <>
                         <Pause className="w-4 h-4" strokeWidth={1.5} />
-                        <span>Pause</span>
+                        <span>{t.pocketMode.pause}</span>
                       </>
                     ) : (
                       <>
                         <Play className="w-4 h-4" strokeWidth={1.5} />
-                        <span>{remainingMs <= 0 ? 'Ulangi' : 'Start'}</span>
+                        <span>
+                          {remainingMs <= 0 ? t.pocketMode.repeat : t.pocketMode.start}
+                        </span>
                       </>
                     )}
                   </button>
@@ -564,10 +590,10 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
                   <button
                     type="button"
                     onClick={handleNextQuestion}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-2xl border border-white/[0.1] bg-white/[0.04] px-3 py-2.5 text-xs font-medium text-white hover:bg-white/[0.08] active:scale-[0.98] transition-all whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#15171A] px-3 py-2.5 text-xs font-medium text-[#F7F8F8] hover:bg-white/[0.08] active:scale-[0.98] transition-all whitespace-nowrap"
                   >
                     <Shuffle className="w-3.5 h-3.5 text-[#F59E0B]" strokeWidth={1.5} />
-                    <span>Next Question</span>
+                    <span>{t.pocketMode.nextQuestion}</span>
                   </button>
                 </div>
               </SpotlightCard>
@@ -575,7 +601,7 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
           </AnimatePresence>
 
           {/* Hold-to-Reveal Blurred 3 Facts Card */}
-          <div className="rounded-2xl linear-card border border-white/[0.08] border-t-white/[0.16] p-4 space-y-3">
+          <div className="rounded-[16px] specular-surface-1 p-4 space-y-3">
             <button
               type="button"
               onPointerDown={() => setIsHoldingFacts(true)}
@@ -587,21 +613,21 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
               }}
               onKeyUp={() => setIsHoldingFacts(false)}
               onBlur={() => setIsHoldingFacts(false)}
-              className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all select-none touch-none ${
+              className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-[10px] border px-3.5 py-2 text-xs font-semibold transition-all select-none touch-none ${
                 isHoldingFacts
-                  ? 'bg-[#10B981]/20 border-[#10B981]/50 text-[#10B981]'
-                  : 'bg-white/[0.05] border-white/[0.1] text-white hover:bg-white/[0.09]'
+                  ? 'bg-[#10B981]/18 border-[#10B981]/40 text-[#10B981]'
+                  : 'bg-[#15171A] border-white/[0.1] text-[#F7F8F8] hover:border-white/[0.18]'
               }`}
             >
               {isHoldingFacts ? (
                 <Eye className="w-4 h-4" strokeWidth={1.5} />
               ) : (
-                <Lock className="w-4 h-4 text-[#8A8F98]" strokeWidth={1.5} />
+                <Lock className="w-4 h-4 text-[#9CA3AF]" strokeWidth={1.5} />
               )}
               <span>
                 {isHoldingFacts
-                  ? 'Menampilkan 3 Fakta Kunci...'
-                  : 'Tahan untuk Intip 3 Fakta'}
+                  ? t.pocketMode.revealingFacts
+                  : t.pocketMode.holdToReveal}
               </span>
             </button>
 
@@ -611,15 +637,15 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
               }`}
               aria-hidden={!isHoldingFacts}
             >
-              <p className="text-[11px] font-medium text-[#F59E0B]">
-                Pembelok: &ldquo;{activeDrill.recommendedPivot}&rdquo;
+              <p className="text-xs font-medium text-[#F59E0B]">
+                {t.pocketMode.recommendedPivot}: &ldquo;{activeTrap.pivotPhrase}&rdquo;
               </p>
-              {agenda.keyFacts.map((fact, idx) => (
-                <div key={idx} className="flex items-start gap-2">
-                  <span className="font-mono text-[10px] font-bold text-[#10B981] pt-0.5 tabular-nums shrink-0">
-                    0{idx + 1}
+              {brief.facts.map((fact) => (
+                <div key={fact.id} className="flex items-start gap-2">
+                  <span className="font-mono text-xs font-bold text-[#10B981] tabular-nums shrink-0">
+                    0{fact.order}
                   </span>
-                  <p className="text-xs text-white/90 leading-snug">{fact}</p>
+                  <p className="text-xs text-[#F7F8F8] leading-snug">{fact.text}</p>
                 </div>
               ))}
             </div>
@@ -629,3 +655,5 @@ export const ModeSakuTab: React.FC<ModeSakuTabProps> = ({
     </div>
   );
 };
+
+export default PocketModeScreen;
